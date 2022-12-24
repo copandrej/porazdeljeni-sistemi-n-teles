@@ -1,0 +1,123 @@
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <omp.h>
+#define X 0
+#define Y 1
+#define Z 2
+const double G = 6.673e-11;
+typedef double vect_t[3]; /* Vector type for position, etc. */
+struct particle_s
+{
+    double m; /* Mass     */
+    vect_t s; /* Position */
+    vect_t v; /* Velocity */
+};
+void Output_state(struct particle_s curr[], int n)
+{
+    int part;
+    for (part = 0; part < n; part++)
+    {
+        printf("%f %f %f\n", curr[part].s[X], curr[part].s[Y], curr[part].s[Z]);
+    }
+}
+void Gen_init_cond(struct particle_s curr[], int n)
+{
+    int part;
+    double mass = 5.0e24;
+    double gap = 1.0e5;
+    double speed = 3.0e4;
+    for (part = 0; part < n; part++)
+    {
+        curr[part].m = mass;
+        curr[part].s[X] = part * gap;
+        curr[part].s[Y] = 0.0;
+        curr[part].s[Z] = 1.0e5 - part * (2.0e5);
+        curr[part].v[X] = 0.0;
+        curr[part].v[Z] = 0.0;
+        if (part % 2 == 0)
+        {
+            curr[part].v[Y] = speed;
+            curr[part].v[X] = 1000;
+        }
+        else
+            curr[part].v[Y] = -speed;
+    }
+}
+void Compute_force(int part, vect_t forces[], struct particle_s curr[], int n)
+{
+    int k;
+    double mg;
+    vect_t f_part_k;
+    double len, len_3, fact;
+    for (k = part + 1; k < n; k++)
+    {
+        /* Compute force on part due to k */
+        f_part_k[X] = curr[part].s[X] - curr[k].s[X];
+        f_part_k[Y] = curr[part].s[Y] - curr[k].s[Y];
+        f_part_k[Z] = curr[part].s[Z] - curr[k].s[Z];
+        len = sqrt(f_part_k[X] * f_part_k[X] + f_part_k[Y] * f_part_k[Y] + f_part_k[Z] * f_part_k[Z]);
+        len_3 = len * len * len + 1e-12; // TU JE DODAN NAS EPSILON DA SE IZOGNEMO IF STAVKU
+        mg = -G * curr[part].m * curr[k].m;
+        fact = mg / len_3;
+        f_part_k[X] *= fact;
+        f_part_k[Y] *= fact;
+        f_part_k[Z] *= fact;
+        /* Add force in to total forces */
+        forces[part][X] += f_part_k[X];
+        forces[part][Y] += f_part_k[Y];
+        forces[part][Z] += f_part_k[Z];
+        forces[k][X] -= f_part_k[X];
+        forces[k][Y] -= f_part_k[Y];
+        forces[k][Z] -= f_part_k[Z];
+    }
+}
+void Update_part(int part, vect_t forces[], struct particle_s curr[], int n, double delta_t)
+{
+    double fact = delta_t / curr[part].m;
+    curr[part].s[X] += delta_t * curr[part].v[X];
+    curr[part].s[Y] += delta_t * curr[part].v[Y];
+    curr[part].s[Z] += delta_t * curr[part].v[Z];
+    curr[part].v[X] += fact * forces[part][X];
+    curr[part].v[Y] += fact * forces[part][Y];
+    curr[part].v[Z] += fact * forces[part][Z];
+    forces[part][X] = 0.0;
+    forces[part][Y] = 0.0;
+    forces[part][Z] = 0.0;
+}
+int main(int argc, char *argv[])
+{
+    int n = 2;               /* Number of particles        */
+    int n_steps = 10000;     /* Number of timesteps        */
+    int step;                /* Current step               */
+    int part;                /* Current particle           */
+    double delta_t = 0.01;   /* Size of timestep           */
+    struct particle_s *curr; /* Current state of system    */
+    vect_t *forces;          /* Forces on each particle    */
+    double start, finish;    /* For timings                */
+    curr = malloc(n * sizeof(struct particle_s));
+    forces = calloc(n, sizeof(vect_t)); // zdaj calloc ker rabimo ze na zacetku nic, ker komaj v kasnejsi funkciji resetiramo forces na nule
+    Gen_init_cond(curr, n);
+    start = omp_get_wtime();
+    Output_state(curr, n); // print initial positions
+
+    for (step = 1; step <= n_steps; step++)
+    {
+        for (part = 0; part < n - 1; part++)
+            Compute_force(part, forces, curr, n);
+        for (part = 0; part < n; part++)
+            Update_part(part, forces, curr, n, delta_t);
+        Output_state(curr, n);
+    }
+    finish = omp_get_wtime();
+    printf("Elapsed time = %1.1f seconds\n", finish - start);
+    free(curr);
+    free(forces);
+    return 0;
+}
+/*
+gcc -g -Wall -fopenmp -o serpol2 serpol2.c -lm
+srun -n1 --reservation=fri --cpus-per-task=1 ./serpol2
+*/
